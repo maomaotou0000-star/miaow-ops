@@ -1,0 +1,693 @@
+From 56e2becf9ed2f4f598ca240f1e7eb13f45252554 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Thu, 27 Aug 2026 05:51:49 -0400
+Subject: [PATCH] feat: add first working desktop operations MVP
+
+---
+ .github/workflows/ci.yml     |  23 ++++++
+ .gitignore                   |  11 +++
+ README.md                    |  63 +++++++++++++++-
+ pyproject.toml               |  29 +++++++
+ scripts/build-windows.ps1    |  16 ++++
+ src/miaow_ops/__init__.py    |   4 +
+ src/miaow_ops/__main__.py    |   4 +
+ src/miaow_ops/app.py         |  25 +++++++
+ src/miaow_ops/models.py      |  42 +++++++++++
+ src/miaow_ops/repository.py  |  52 +++++++++++++
+ src/miaow_ops/sample_data.py |  26 +++++++
+ src/miaow_ops/services.py    |  59 +++++++++++++++
+ src/miaow_ops/ui.py          | 141 +++++++++++++++++++++++++++++++++++
+ tests/test_repository.py     |  19 +++++
+ tests/test_services.py       |  50 +++++++++++++
+ 15 files changed, 562 insertions(+), 2 deletions(-)
+ create mode 100644 .github/workflows/ci.yml
+ create mode 100644 .gitignore
+ create mode 100644 pyproject.toml
+ create mode 100644 scripts/build-windows.ps1
+ create mode 100644 src/miaow_ops/__init__.py
+ create mode 100644 src/miaow_ops/__main__.py
+ create mode 100644 src/miaow_ops/app.py
+ create mode 100644 src/miaow_ops/models.py
+ create mode 100644 src/miaow_ops/repository.py
+ create mode 100644 src/miaow_ops/sample_data.py
+ create mode 100644 src/miaow_ops/services.py
+ create mode 100644 src/miaow_ops/ui.py
+ create mode 100644 tests/test_repository.py
+ create mode 100644 tests/test_services.py
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000..62b5338
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,23 @@
++name: CI
++
++on:
++  push:
++    branches: [main]
++  pull_request:
++
++jobs:
++  test:
++    runs-on: windows-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-python@v5
++        with:
++          python-version: "3.11"
++          cache: pip
++      - run: python -m pip install -e ".[dev]"
++      - run: python -m ruff check .
++      - run: python -m pytest
++      - name: Smoke-build Windows executable
++        run: >-
++          python -m PyInstaller --noconfirm --clean --windowed --onefile
++          --name MiaowOps --paths src src/miaow_ops/app.py
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..7d22caf
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,11 @@
++__pycache__/
++*.py[cod]
++.pytest_cache/
++.ruff_cache/
++.venv/
++build/
++dist/
++*.spec
++*.db
++*.sqlite3
++*.egg-info/
+diff --git a/README.md b/README.md
+index 3e3a85a..a9aa100 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,61 @@
+-# miaow-ops
+-Miaow Ops — Amazon Daily Operations Manager for Windows
++# Miaow Ops
++
++Miaow Ops is a Windows-first Amazon daily operations manager built with Python and PySide6.
++The first MVP runs locally and ships with demo data, so it can be evaluated without credentials.
++
++## MVP features
++
++- Daily dashboard for sales, orders, ad spend, ACOS, and open risks
++- Listing performance table with UTF-8 CSV import and export
++- Alerts for low inventory, high ACOS, and high advertising dependency
++- Persistent local task list backed by SQLite
++- Automated unit tests, GitHub Actions checks, and a Windows build workflow
++
++## Run locally
++
++Python 3.11 or newer is required.
++
++```powershell
++py -3.11 -m venv .venv
++.venv\Scripts\Activate.ps1
++python -m pip install -e ".[dev]"
++python -m miaow_ops
++```
++
++Application data is saved to `%USERPROFILE%\.miaow-ops\miaow_ops.db`.
++
++## CSV format
++
++Imports require `store,asin,sku,title,sales,ad_sales,ad_spend,orders,inventory`. Amounts are
++decimal numbers and orders/inventory are integers. Exports use UTF-8 with BOM for Excel.
++
++## Quality checks
++
++```powershell
++pytest
++ruff check .
++```
++
++## Build for Windows
++
++```powershell
++.\scripts\build-windows.ps1
++```
++
++The executable is written to `dist\MiaowOps.exe`. Windows builds are also smoke-tested in CI.
++
++## Architecture
++
++- `src/miaow_ops/ui.py`: PySide6 desktop interface
++- `src/miaow_ops/services.py`: metrics, risk evaluation, and CSV boundaries
++- `src/miaow_ops/repository.py`: local SQLite task persistence
++- `src/miaow_ops/sample_data.py`: credential-free evaluation dataset
++
++The UI is isolated from data providers, so a future Amazon or Lingxing adapter can return
++`ListingMetric` records without changing dashboard and risk logic.
++
++## Current limitations
++
++- Imported metrics are not yet persisted between restarts.
++- New tasks use default owner and due-date values in this MVP.
++- Amazon and Lingxing integrations are deferred until credentials and field mappings are agreed.
+diff --git a/pyproject.toml b/pyproject.toml
+new file mode 100644
+index 0000000..08f19d6
+--- /dev/null
++++ b/pyproject.toml
+@@ -0,0 +1,29 @@
++[build-system]
++requires = ["setuptools>=69"]
++build-backend = "setuptools.build_meta"
++
++[project]
++name = "miaow-ops"
++version = "0.1.0"
++description = "Amazon daily operations manager for Windows"
++readme = "README.md"
++requires-python = ">=3.11"
++dependencies = ["PySide6>=6.7,<7"]
++
++[project.optional-dependencies]
++dev = ["pytest>=8.2", "ruff>=0.6", "pyinstaller>=6.10"]
++
++[project.scripts]
++miaow-ops = "miaow_ops.app:main"
++
++[tool.setuptools.packages.find]
++where = ["src"]
++
++[tool.pytest.ini_options]
++pythonpath = ["src"]
++testpaths = ["tests"]
++
++[tool.ruff]
++line-length = 100
++target-version = "py311"
++
+diff --git a/scripts/build-windows.ps1 b/scripts/build-windows.ps1
+new file mode 100644
+index 0000000..ac31b3f
+--- /dev/null
++++ b/scripts/build-windows.ps1
+@@ -0,0 +1,16 @@
++$ErrorActionPreference = "Stop"
++
++python -m pip install -e ".[dev]"
++python -m pytest
++python -m ruff check .
++python -m PyInstaller `
++  --noconfirm `
++  --clean `
++  --windowed `
++  --onefile `
++  --name MiaowOps `
++  --paths src `
++  src/miaow_ops/app.py
++
++Write-Host "Build complete: dist\MiaowOps.exe"
++
+diff --git a/src/miaow_ops/__init__.py b/src/miaow_ops/__init__.py
+new file mode 100644
+index 0000000..6f06b29
+--- /dev/null
++++ b/src/miaow_ops/__init__.py
+@@ -0,0 +1,4 @@
++"""Miaow Ops desktop application."""
++
++__version__ = "0.1.0"
++
+diff --git a/src/miaow_ops/__main__.py b/src/miaow_ops/__main__.py
+new file mode 100644
+index 0000000..65a150f
+--- /dev/null
++++ b/src/miaow_ops/__main__.py
+@@ -0,0 +1,4 @@
++from miaow_ops.app import main
++
++raise SystemExit(main())
++
+diff --git a/src/miaow_ops/app.py b/src/miaow_ops/app.py
+new file mode 100644
+index 0000000..cf7431f
+--- /dev/null
++++ b/src/miaow_ops/app.py
+@@ -0,0 +1,25 @@
++import sys
++from pathlib import Path
++
++from PySide6.QtWidgets import QApplication
++
++from miaow_ops.repository import TaskRepository
++from miaow_ops.sample_data import SAMPLE_METRICS, SAMPLE_TASKS
++from miaow_ops.ui import MainWindow
++
++
++def data_directory() -> Path:
++    path = Path.home() / ".miaow-ops"
++    path.mkdir(parents=True, exist_ok=True)
++    return path
++
++
++def main() -> int:
++    application = QApplication(sys.argv)
++    application.setApplicationName("Miaow Ops")
++    repository = TaskRepository(data_directory() / "miaow_ops.db")
++    repository.seed_if_empty(SAMPLE_TASKS)
++    window = MainWindow(list(SAMPLE_METRICS), repository)
++    window.show()
++    return application.exec()
++
+diff --git a/src/miaow_ops/models.py b/src/miaow_ops/models.py
+new file mode 100644
+index 0000000..83e9f33
+--- /dev/null
++++ b/src/miaow_ops/models.py
+@@ -0,0 +1,42 @@
++from dataclasses import dataclass
++
++
++@dataclass(slots=True)
++class ListingMetric:
++    store: str
++    asin: str
++    sku: str
++    title: str
++    sales: float
++    ad_sales: float
++    ad_spend: float
++    orders: int
++    inventory: int
++
++    @property
++    def acos(self) -> float:
++        return self.ad_spend / self.ad_sales * 100 if self.ad_sales else 0.0
++
++    @property
++    def ad_sales_ratio(self) -> float:
++        return self.ad_sales / self.sales * 100 if self.sales else 0.0
++
++
++@dataclass(slots=True)
++class OpsTask:
++    id: int | None
++    title: str
++    owner: str
++    due_date: str
++    priority: str = "Medium"
++    status: str = "Open"
++
++
++@dataclass(slots=True)
++class RiskAlert:
++    severity: str
++    store: str
++    sku: str
++    reason: str
++    recommendation: str
++
+diff --git a/src/miaow_ops/repository.py b/src/miaow_ops/repository.py
+new file mode 100644
+index 0000000..7abf843
+--- /dev/null
++++ b/src/miaow_ops/repository.py
+@@ -0,0 +1,52 @@
++from __future__ import annotations
++
++import sqlite3
++from pathlib import Path
++
++from miaow_ops.models import OpsTask
++
++
++class TaskRepository:
++    def __init__(self, path: str | Path) -> None:
++        self.path = str(path)
++        self._create_schema()
++
++    def _connect(self) -> sqlite3.Connection:
++        connection = sqlite3.connect(self.path)
++        connection.row_factory = sqlite3.Row
++        return connection
++
++    def _create_schema(self) -> None:
++        with self._connect() as connection:
++            connection.execute("""
++                CREATE TABLE IF NOT EXISTS tasks (
++                    id INTEGER PRIMARY KEY AUTOINCREMENT,
++                    title TEXT NOT NULL,
++                    owner TEXT NOT NULL,
++                    due_date TEXT NOT NULL,
++                    priority TEXT NOT NULL,
++                    status TEXT NOT NULL
++                )
++            """)
++
++    def list(self) -> list[OpsTask]:
++        with self._connect() as connection:
++            rows = connection.execute("SELECT * FROM tasks ORDER BY status, due_date, id").fetchall()
++        return [OpsTask(**dict(row)) for row in rows]
++
++    def add(self, task: OpsTask) -> int:
++        with self._connect() as connection:
++            cursor = connection.execute(
++                "INSERT INTO tasks (title, owner, due_date, priority, status) VALUES (?, ?, ?, ?, ?)",
++                (task.title, task.owner, task.due_date, task.priority, task.status),
++            )
++            return int(cursor.lastrowid)
++
++    def set_status(self, task_id: int, status: str) -> None:
++        with self._connect() as connection:
++            connection.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, task_id))
++
++    def seed_if_empty(self, tasks: list[OpsTask]) -> None:
++        if not self.list():
++            for task in tasks:
++                self.add(task)
+diff --git a/src/miaow_ops/sample_data.py b/src/miaow_ops/sample_data.py
+new file mode 100644
+index 0000000..b616813
+--- /dev/null
++++ b/src/miaow_ops/sample_data.py
+@@ -0,0 +1,26 @@
++from miaow_ops.models import ListingMetric, OpsTask
++
++SAMPLE_METRICS = [
++    ListingMetric(
++        "brinkinte-US", "B0MIAOW001", "FILTER-100", "Coffee Filters 100 Count",
++        2480, 1120, 392, 128, 42,
++    ),
++    ListingMetric(
++        "brinkinte-US", "B0MIAOW002", "SPOON-SET", "Reusable Coffee Spoon Set",
++        1650, 510, 182, 84, 8,
++    ),
++    ListingMetric(
++        "SIUDANGKA-US", "B0MIAOW003", "LINER-200", "Compostable Basket Liners",
++        3210, 1510, 620, 152, 116,
++    ),
++    ListingMetric(
++        "SIUDANGKA-US", "B0MIAOW004", "BRUSH-01", "Coffee Machine Cleaning Brush",
++        890, 95, 52, 37, 4,
++    ),
++]
++
++SAMPLE_TASKS = [
++    OpsTask(None, "Review high-ACOS campaigns", "Liu Jiahong", "2026-08-28", "High"),
++    OpsTask(None, "Replenish SPOON-SET inventory", "Operations", "2026-08-29", "High"),
++    OpsTask(None, "Refresh weekly listing report", "Analyst", "2026-08-30", "Medium"),
++]
+diff --git a/src/miaow_ops/services.py b/src/miaow_ops/services.py
+new file mode 100644
+index 0000000..c76c2dc
+--- /dev/null
++++ b/src/miaow_ops/services.py
+@@ -0,0 +1,59 @@
++import csv
++from collections.abc import Iterable
++from pathlib import Path
++
++from miaow_ops.models import ListingMetric, RiskAlert
++
++CSV_FIELDS = ["store", "asin", "sku", "title", "sales", "ad_sales", "ad_spend", "orders", "inventory"]
++
++
++def evaluate_risks(metrics: Iterable[ListingMetric]) -> list[RiskAlert]:
++    alerts: list[RiskAlert] = []
++    for item in metrics:
++        if item.inventory <= 10:
++            alerts.append(RiskAlert("High", item.store, item.sku, f"Low inventory: {item.inventory} units", "Create a replenishment plan"))
++        if item.acos > 35:
++            alerts.append(RiskAlert("High", item.store, item.sku, f"ACOS is {item.acos:.1f}%", "Review bids and search terms"))
++        if item.ad_sales_ratio > 40:
++            alerts.append(RiskAlert("Medium", item.store, item.sku, f"Ad sales ratio is {item.ad_sales_ratio:.1f}%", "Improve organic ranking and listing conversion"))
++    rank = {"High": 0, "Medium": 1, "Low": 2}
++    return sorted(alerts, key=lambda alert: (rank[alert.severity], alert.store, alert.sku))
++
++
++def dashboard_summary(metrics: Iterable[ListingMetric]) -> dict[str, float | int]:
++    rows = list(metrics)
++    sales = sum(item.sales for item in rows)
++    spend = sum(item.ad_spend for item in rows)
++    ad_sales = sum(item.ad_sales for item in rows)
++    return {
++        "sales": sales,
++        "orders": sum(item.orders for item in rows),
++        "ad_spend": spend,
++        "acos": spend / ad_sales * 100 if ad_sales else 0.0,
++        "risks": len(evaluate_risks(rows)),
++    }
++
++
++def export_metrics(path: str | Path, metrics: Iterable[ListingMetric]) -> None:
++    with Path(path).open("w", newline="", encoding="utf-8-sig") as handle:
++        writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
++        writer.writeheader()
++        for item in metrics:
++            writer.writerow({field: getattr(item, field) for field in CSV_FIELDS})
++
++
++def import_metrics(path: str | Path) -> list[ListingMetric]:
++    with Path(path).open(newline="", encoding="utf-8-sig") as handle:
++        reader = csv.DictReader(handle)
++        missing = set(CSV_FIELDS) - set(reader.fieldnames or [])
++        if missing:
++            raise ValueError(f"Missing CSV columns: {', '.join(sorted(missing))}")
++        return [
++            ListingMetric(
++                row["store"], row["asin"], row["sku"], row["title"],
++                float(row["sales"]), float(row["ad_sales"]), float(row["ad_spend"]),
++                int(row["orders"]), int(row["inventory"]),
++            )
++            for row in reader
++        ]
++
+diff --git a/src/miaow_ops/ui.py b/src/miaow_ops/ui.py
+new file mode 100644
+index 0000000..fb63413
+--- /dev/null
++++ b/src/miaow_ops/ui.py
+@@ -0,0 +1,141 @@
++from pathlib import Path
++
++from PySide6.QtCore import Qt
++from PySide6.QtWidgets import (
++    QFileDialog,
++    QHBoxLayout,
++    QInputDialog,
++    QLabel,
++    QMainWindow,
++    QMessageBox,
++    QPushButton,
++    QTableWidget,
++    QTableWidgetItem,
++    QTabWidget,
++    QVBoxLayout,
++    QWidget,
++)
++
++from miaow_ops.models import ListingMetric, OpsTask
++from miaow_ops.repository import TaskRepository
++from miaow_ops.services import dashboard_summary, evaluate_risks, export_metrics, import_metrics
++
++
++class MainWindow(QMainWindow):
++    def __init__(self, metrics: list[ListingMetric], repository: TaskRepository) -> None:
++        super().__init__()
++        self.metrics = metrics
++        self.repository = repository
++        self.setWindowTitle("Miaow Ops — Amazon Operations Manager")
++        self.resize(1180, 720)
++        self.tabs = QTabWidget()
++        self.setCentralWidget(self.tabs)
++        self._build_dashboard()
++        self._build_listings()
++        self._build_tasks()
++        self._build_risks()
++        self.statusBar().showMessage("Ready · Demo data is loaded locally")
++
++    @staticmethod
++    def _table(headers: list[str]) -> QTableWidget:
++        table = QTableWidget(0, len(headers))
++        table.setHorizontalHeaderLabels(headers)
++        table.horizontalHeader().setStretchLastSection(True)
++        table.setAlternatingRowColors(True)
++        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
++        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
++        return table
++
++    def _build_dashboard(self) -> None:
++        page, layout = QWidget(), QVBoxLayout()
++        title = QLabel("Daily operations overview")
++        title.setStyleSheet("font-size: 24px; font-weight: 700; margin: 12px 0;")
++        cards = QHBoxLayout()
++        summary = dashboard_summary(self.metrics)
++        for name, value in [
++            ("Sales", f"${summary['sales']:,.0f}"), ("Orders", str(summary["orders"])),
++            ("Ad spend", f"${summary['ad_spend']:,.0f}"), ("ACOS", f"{summary['acos']:.1f}%"),
++            ("Open risks", str(summary["risks"])),
++        ]:
++            label = QLabel(f"{name}\n{value}")
++            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
++            label.setStyleSheet("background:#172554;color:white;padding:22px;border-radius:8px;font-size:16px;")
++            cards.addWidget(label)
++        layout.addWidget(title)
++        layout.addLayout(cards)
++        layout.addStretch()
++        page.setLayout(layout)
++        self.tabs.addTab(page, "Dashboard")
++
++    def _build_listings(self) -> None:
++        page, layout, controls = QWidget(), QVBoxLayout(), QHBoxLayout()
++        import_button, export_button = QPushButton("Import CSV"), QPushButton("Export CSV")
++        import_button.clicked.connect(self._import_csv)
++        export_button.clicked.connect(self._export_csv)
++        controls.addWidget(import_button); controls.addWidget(export_button); controls.addStretch()
++        self.listing_table = self._table(["Store", "ASIN", "SKU", "Title", "Sales", "Ad sales", "ACOS", "Orders", "Inventory"])
++        layout.addLayout(controls); layout.addWidget(self.listing_table); page.setLayout(layout)
++        self.tabs.addTab(page, "Listings")
++        self._refresh_listings()
++
++    def _refresh_listings(self) -> None:
++        self.listing_table.setRowCount(0)
++        for item in self.metrics:
++            row = self.listing_table.rowCount(); self.listing_table.insertRow(row)
++            values = [item.store, item.asin, item.sku, item.title, f"${item.sales:,.2f}", f"${item.ad_sales:,.2f}", f"{item.acos:.1f}%", str(item.orders), str(item.inventory)]
++            for column, value in enumerate(values): self.listing_table.setItem(row, column, QTableWidgetItem(value))
++        self.listing_table.resizeColumnsToContents()
++
++    def _build_tasks(self) -> None:
++        page, layout, controls = QWidget(), QVBoxLayout(), QHBoxLayout()
++        add_button, done_button = QPushButton("Add task"), QPushButton("Mark complete")
++        add_button.clicked.connect(self._add_task); done_button.clicked.connect(self._complete_task)
++        controls.addWidget(add_button); controls.addWidget(done_button); controls.addStretch()
++        self.task_table = self._table(["ID", "Task", "Owner", "Due", "Priority", "Status"])
++        layout.addLayout(controls); layout.addWidget(self.task_table); page.setLayout(layout)
++        self.tabs.addTab(page, "Tasks"); self._refresh_tasks()
++
++    def _refresh_tasks(self) -> None:
++        self.task_table.setRowCount(0)
++        for task in self.repository.list():
++            row = self.task_table.rowCount(); self.task_table.insertRow(row)
++            for column, value in enumerate([task.id, task.title, task.owner, task.due_date, task.priority, task.status]):
++                self.task_table.setItem(row, column, QTableWidgetItem(str(value)))
++
++    def _build_risks(self) -> None:
++        page, layout = QWidget(), QVBoxLayout()
++        self.risk_table = self._table(["Severity", "Store", "SKU", "Reason", "Recommendation"])
++        layout.addWidget(self.risk_table); page.setLayout(layout); self.tabs.addTab(page, "Risk alerts")
++        self._refresh_risks()
++
++    def _refresh_risks(self) -> None:
++        self.risk_table.setRowCount(0)
++        for alert in evaluate_risks(self.metrics):
++            row = self.risk_table.rowCount(); self.risk_table.insertRow(row)
++            for column, value in enumerate([alert.severity, alert.store, alert.sku, alert.reason, alert.recommendation]):
++                self.risk_table.setItem(row, column, QTableWidgetItem(value))
++
++    def _import_csv(self) -> None:
++        path, _ = QFileDialog.getOpenFileName(self, "Import metrics", "", "CSV files (*.csv)")
++        if not path: return
++        try: self.metrics = import_metrics(path)
++        except (OSError, ValueError) as error:
++            QMessageBox.critical(self, "Import failed", str(error)); return
++        self._refresh_listings(); self._refresh_risks(); self.statusBar().showMessage(f"Imported {len(self.metrics)} rows")
++
++    def _export_csv(self) -> None:
++        path, _ = QFileDialog.getSaveFileName(self, "Export metrics", "miaow-ops-export.csv", "CSV files (*.csv)")
++        if path:
++            export_metrics(path, self.metrics); self.statusBar().showMessage(f"Exported to {Path(path).name}")
++
++    def _add_task(self) -> None:
++        title, accepted = QInputDialog.getText(self, "Add task", "Task title")
++        if accepted and title.strip():
++            self.repository.add(OpsTask(None, title.strip(), "Unassigned", "Not set")); self._refresh_tasks()
++
++    def _complete_task(self) -> None:
++        row = self.task_table.currentRow()
++        if row < 0:
++            QMessageBox.information(self, "Select a task", "Select a task to mark complete."); return
++        self.repository.set_status(int(self.task_table.item(row, 0).text()), "Done"); self._refresh_tasks()
++
+diff --git a/tests/test_repository.py b/tests/test_repository.py
+new file mode 100644
+index 0000000..a94c9ad
+--- /dev/null
++++ b/tests/test_repository.py
+@@ -0,0 +1,19 @@
++from miaow_ops.models import OpsTask
++from miaow_ops.repository import TaskRepository
++
++
++def test_task_lifecycle(tmp_path):
++    repository = TaskRepository(tmp_path / "tasks.db")
++    task_id = repository.add(OpsTask(None, "Review ads", "Owner", "2026-08-28", "High"))
++    assert repository.list()[0].title == "Review ads"
++    repository.set_status(task_id, "Done")
++    assert repository.list()[0].status == "Done"
++
++
++def test_seed_only_populates_empty_database(tmp_path):
++    repository = TaskRepository(tmp_path / "tasks.db")
++    tasks = [OpsTask(None, "Initial", "Owner", "2026-08-28")]
++    repository.seed_if_empty(tasks)
++    repository.seed_if_empty(tasks)
++    assert len(repository.list()) == 1
++
+diff --git a/tests/test_services.py b/tests/test_services.py
+new file mode 100644
+index 0000000..04638e6
+--- /dev/null
++++ b/tests/test_services.py
+@@ -0,0 +1,50 @@
++import pytest
++
++from miaow_ops.models import ListingMetric
++from miaow_ops.services import dashboard_summary, evaluate_risks, export_metrics, import_metrics
++
++
++def metric(**overrides):
++    values = {
++        "store": "store",
++        "asin": "asin",
++        "sku": "sku",
++        "title": "title",
++        "sales": 100,
++        "ad_sales": 50,
++        "ad_spend": 10,
++        "orders": 4,
++        "inventory": 30,
++    }
++    values.update(overrides)
++    return ListingMetric(**values)
++
++
++def test_dashboard_summary_uses_weighted_acos():
++    summary = dashboard_summary([metric(ad_sales=100, ad_spend=20), metric(ad_sales=50, ad_spend=20)])
++    assert summary["sales"] == 200
++    assert summary["orders"] == 8
++    assert summary["acos"] == pytest.approx(40 / 150 * 100)
++
++
++def test_risks_detect_operational_thresholds():
++    alerts = evaluate_risks([metric(inventory=5, sales=100, ad_sales=60, ad_spend=30)])
++    assert [(alert.severity, alert.reason) for alert in alerts] == [
++        ("High", "Low inventory: 5 units"),
++        ("High", "ACOS is 50.0%"),
++        ("Medium", "Ad sales ratio is 60.0%"),
++    ]
++
++
++def test_csv_round_trip(tmp_path):
++    expected = [metric(title="Café filter")]
++    path = tmp_path / "metrics.csv"
++    export_metrics(path, expected)
++    assert import_metrics(path) == expected
++
++
++def test_csv_rejects_missing_columns(tmp_path):
++    path = tmp_path / "bad.csv"
++    path.write_text("store,sku\nshop,sku-1\n", encoding="utf-8")
++    with pytest.raises(ValueError, match="Missing CSV columns"):
++        import_metrics(path)
+-- 
+2.51.1
+
