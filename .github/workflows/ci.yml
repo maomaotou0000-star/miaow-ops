@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m ruff check .
+      - name: Test business logic and headless UI startup
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest
+      - name: Smoke-build Windows executable
+        run: >-
+          python -m PyInstaller --noconfirm --clean --windowed --onefile
+          --name MiaowOps --paths src src/miaow_ops/app.py
